@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Bandwidth Inspector",
+  "version": "1.0.0",
+  "description": "Know What's Eating Your Internet. Privacy-first, local-only real-time website & tab bandwidth estimates, spike alerts, and analytics.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bandwidth-inspector@local.dev",
+      "strict_min_version": "109.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "Bandwidth Inspector"
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": [
+    "webRequest",
+    "tabs",
+    "storage",
+    "notifications",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

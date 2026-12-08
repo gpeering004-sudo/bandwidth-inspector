@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bandwidth Inspector</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div>
+      <h1>Bandwidth Inspector</h1>
+      <p class="tagline">Know What's Eating Your Internet.</p>
+    </div>
+    <span id="statusBadge" class="badge badge-active">Active</span>
+  </header>
+
+  <div class="disclosure">
+    <span class="tag-est">Estimated (MV3)</span>
+    <span>Derived from HTTP headers &amp; heuristics; not raw NIC packets.</span>
+  </div>
+
+  <section class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">Session Total</div>
+      <div id="totalData" class="stat-value">0.0 MB</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Background Tabs</div>
+      <div id="bgData" class="stat-value">0.0 MB</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Alerts</div>
+      <div id="alertCount" class="stat-value">0</div>
+    </div>
+  </section>
+
+  <section class="controls">
+    <button id="toggleMonitorBtn" class="btn btn-primary">Pause</button>
+    <button id="resetBtn" class="btn btn-secondary">Reset</button>
+    <label class="toggle-wrap" title="Lowers spike threshold and data limit by 60%">
+      <input type="checkbox" id="hotspotToggle" />
+      <span>Hotspot Mode</span>
+    </label>
+  </section>
+
+  <section class="list-section">
+    <div class="section-head">
+      <h2>Top Websites (Estimated)</h2>
+      <button id="exportCsvBtn" class="btn-link">Export CSV</button>
+    </div>
+    <div id="domainList" class="item-list">
+      <div class="empty">Browse any site to see live estimates.</div>
+    </div>
+  </section>
+
+  <section id="explainBox" class="explain-box hidden">
+    <div class="explain-head">
+      <strong id="explainTitle">Explanation</strong>
+      <button id="closeExplainBtn" class="btn-link">Close</button>
+    </div>
+    <p id="explainBody"></p>
+  </section>
+
+  <footer class="footer">
+    <button id="openDashboardBtn" class="btn btn-accent">Open Standalone Live Dashboard</button>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

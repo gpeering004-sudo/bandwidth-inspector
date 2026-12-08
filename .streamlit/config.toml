@@ -1,0 +1,24 @@
+[theme]
+base = "dark"
+primaryColor = "#7c3aed"
+backgroundColor = "#090d16"
+secondaryBackgroundColor = "#111827"
+textColor = "#f1f5f9"
+borderColor = "#1f2937"
+linkColor = "#22d3ee"
+baseRadius = "10px"
+buttonRadius = "8px"
+paddingTop = "1rem"
+paddingBottom = "2rem"
+chartCategoricalColors = ["#22d3ee", "#a78bfa", "#34d399", "#fbbf24", "#f472b6", "#fb7185", "#94a3b8"]
+dataframeHeaderBackgroundColor = "#1e1b4b"
+dataframeHeaderTextColor = "#f8fafc"
+dataframeBorderColor = "#1f2937"
+
+[theme.sidebar]
+backgroundColor = "#070a12"
+secondaryBackgroundColor = "#111827"
+textColor = "#f1f5f9"
+borderColor = "#1f2937"
+primaryColor = "#7c3aed"
+linkColor = "#22d3ee"
