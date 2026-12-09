@@ -79,6 +79,7 @@ init_state()
 
 pages = [
     st.Page("app_pages/welcome.py", title="Welcome / Getting Started", icon=":material/home:", default=True),
+    st.Page("app_pages/downloads_setup.py", title="Downloads & Setup", icon=":material/download:"),
     st.Page("app_pages/live_dashboard.py", title="Live Dashboard", icon=":material/speed:"),
     st.Page("app_pages/ai_assistant.py", title="AI Internet Assistant", icon=":material/smart_toy:"),
     st.Page("app_pages/usage_history.py", title="Usage History & Reports", icon=":material/history:"),

@@ -44,27 +44,27 @@ with col_m1:
 
 with col_m2:
     with st.container(border=True, height="stretch"):
-        st.subheader("2. Browser Extension", anchor=False)
-        st.caption("Real website & tab estimates from your own browser")
+        st.subheader("2. Browser Extension & Cloud Sync", anchor=False)
+        st.caption("Automatic 5s sync from your own browser")
         st.markdown(
             """
 1. Unzip `bandwidth-inspector-extension.zip` (Chrome/Edge) or `bandwidth-inspector-firefox.zip` (Firefox).
 2. Load unpacked via `chrome://extensions` (Developer mode) or `about:debugging`.
-3. Browse any website, open the extension's **Standalone Live Dashboard**, and click **Copy Snapshot for Streamlit**.
-4. Paste the JSON on **Live Dashboard → Extension Snapshot**.
+3. On **Live Dashboard**, click **Generate Token** (masked by default; use **Copy Token** or **Show Token**).
+4. In the extension's **Settings**, enable **Cloud Browser Sync**, paste the token, and click **Save Settings** — or use **Copy Snapshot for Streamlit** for manual paste.
             """
         )
 
 with col_m3:
     with st.container(border=True, height="stretch"):
         st.subheader("3. Local Companion (Windows)", anchor=False)
-        st.caption("Optional • Unavailable in public cloud mode")
+        st.caption("Localhost-only • Optional Cloud Bridge with consent")
         st.markdown(
             """
 1. Run the FastAPI Local Companion on `127.0.0.1:8765`:
    `uvicorn companion.telemetry_app:app --host 127.0.0.1 --port 8765`
-2. Copy the **Extension Pairing Token** from **Live Dashboard** into your extension settings for automatic 5-second sync.
-3. Switch to **Local Companion (OS)** for **Measured** system-wide NIC download/upload monitoring.
+2. Copy your **Companion Auth Token** (`companion/runtime/companion_token.txt` or local dashboard) into Extension Settings.
+3. For **Public Cloud Mode**, opt in to **Include Local Companion OS Telemetry** in Extension Settings to unlock **Local Companion (OS)** via the secure browser bridge (never exposed to the internet, zero double counting).
             """
         )
 
@@ -84,12 +84,14 @@ with st.container(border=True):
         """
 - **Data Classification:** Every metric is labeled **Measured** (browser speed test / local OS NIC), **Estimated** (MV3 HTTP header heuristics), **Simulated** (Interactive Demo), or **Unavailable** (local OS metrics in cloud mode, or per-process ETW bytes without Admin).
 - **Browser MV3 Limits:** Extensions cannot inspect raw NIC packets or encrypted response bodies.
-- **Multi-User Cloud Isolation:** In public cloud mode, each browser session gets an isolated SQLite database and export folder, host `.env` keys are never exposed, and local companion/OS controls are disabled.
+- **Multi-User Cloud Isolation:** In public cloud mode, each browser session gets an isolated SQLite database and export folder, host `.env` keys are never exposed, pairing tokens are hidden by default with 60m TTL & revocation, and the Local Companion stays strictly on `127.0.0.1:8765` (never exposed to the internet).
         """
     )
 
-c_nav1, c_nav2 = st.columns(2)
+c_nav1, c_nav2, c_nav3 = st.columns(3)
 with c_nav1:
-    st.page_link("app_pages/live_dashboard.py", label="Go to Live Dashboard", icon=":material/speed:", width="stretch")
+    st.page_link("app_pages/downloads_setup.py", label="Downloads & Setup", icon=":material/download:", width="stretch")
 with c_nav2:
+    st.page_link("app_pages/live_dashboard.py", label="Go to Live Dashboard", icon=":material/speed:", width="stretch")
+with c_nav3:
     st.page_link("app_pages/ai_assistant.py", label="Open AI Internet Assistant", icon=":material/smart_toy:", width="stretch")

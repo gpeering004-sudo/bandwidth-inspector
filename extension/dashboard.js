@@ -189,6 +189,7 @@ function render(s) {
     document.getElementById("companionToken").value = s.settings.companionToken || "";
     document.getElementById("cloudSyncEnabled").checked = Boolean(s.settings.cloudSyncEnabled);
     document.getElementById("cloudPairToken").value = s.settings.cloudPairToken || "";
+    document.getElementById("cloudShareOsTelemetry").checked = Boolean(s.settings.cloudShareOsTelemetry);
   }
 
   const syncEl = document.getElementById("companionSyncStatus");
@@ -224,6 +225,23 @@ function render(s) {
     } else {
       cloudEl.textContent = "Cloud Sync: Waiting for open Streamlit Cloud tab...";
       cloudEl.style.color = "#94a3b8";
+    }
+  }
+
+  const cloudOsEl = document.getElementById("cloudOsSyncStatus");
+  if (cloudOsEl) {
+    if (!s.settings.cloudSyncEnabled || !s.settings.cloudShareOsTelemetry) {
+      cloudOsEl.textContent = "Cloud OS Telemetry: Disabled (opt-in consent required)";
+      cloudOsEl.style.color = "#94a3b8";
+    } else if (s.lastOsStatus === "connected" && s.lastOsTime) {
+      cloudOsEl.textContent = `Cloud OS Telemetry: Connected (Last OS sample ${new Date(s.lastOsTime).toLocaleTimeString()})`;
+      cloudOsEl.style.color = "#34d399";
+    } else if (s.lastOsError) {
+      cloudOsEl.textContent = `Cloud OS Telemetry: ${s.lastOsError}`;
+      cloudOsEl.style.color = "#fb7185";
+    } else {
+      cloudOsEl.textContent = "Cloud OS Telemetry: Waiting for next 5s sync...";
+      cloudOsEl.style.color = "#94a3b8";
     }
   }
 }
@@ -298,7 +316,8 @@ document.getElementById("settingsForm").addEventListener("submit", async (e) => 
       companionSyncEnabled: document.getElementById("companionSyncEnabled").checked,
       companionToken: document.getElementById("companionToken").value.trim(),
       cloudSyncEnabled: document.getElementById("cloudSyncEnabled").checked,
-      cloudPairToken: document.getElementById("cloudPairToken").value.trim()
+      cloudPairToken: document.getElementById("cloudPairToken").value.trim(),
+      cloudShareOsTelemetry: document.getElementById("cloudShareOsTelemetry").checked
     }
   });
   if (res?.lastSyncStatus === "synced") {
@@ -321,6 +340,32 @@ document.getElementById("deleteHistoryBtn").addEventListener("click", async () =
 document.getElementById("modalCloseBtn").addEventListener("click", () => {
   document.getElementById("explainModal").classList.add("hidden");
 });
+
+function wireTokenControls(inputId, toggleBtnId, copyBtnId) {
+  const inputEl = document.getElementById(inputId);
+  const toggleBtn = document.getElementById(toggleBtnId);
+  const copyBtn = document.getElementById(copyBtnId);
+  if (toggleBtn && inputEl) {
+    toggleBtn.addEventListener("click", () => {
+      const hidden = inputEl.type === "password";
+      inputEl.type = hidden ? "text" : "password";
+      toggleBtn.textContent = hidden ? "Hide" : "Show";
+    });
+  }
+  if (copyBtn && inputEl) {
+    copyBtn.addEventListener("click", async () => {
+      if (!inputEl.value.trim()) return;
+      await navigator.clipboard.writeText(inputEl.value.trim());
+      copyBtn.textContent = "Copied";
+      setTimeout(() => {
+        copyBtn.textContent = "Copy";
+      }, 1500);
+    });
+  }
+}
+
+wireTokenControls("companionToken", "toggleCompanionTokenBtn", "copyCompanionTokenBtn");
+wireTokenControls("cloudPairToken", "toggleCloudTokenBtn", "copyCloudTokenBtn");
 
 refresh();
 setInterval(refresh, 3000);

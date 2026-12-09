@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   companionToken: "",
   cloudSyncEnabled: false,
   cloudPairToken: "",
+  cloudShareOsTelemetry: false,
   publicDashboardUrl: "http://localhost:8501"
 };
 
@@ -37,7 +38,11 @@ let state = {
   lastSyncError: "",
   lastCloudSyncStatus: "never",
   lastCloudSyncTime: null,
-  lastCloudSyncError: ""
+  lastCloudSyncError: "",
+  lastOsStatus: "disabled",
+  lastOsTime: null,
+  lastOsError: "",
+  lastOsSample: null
 };
 
 let dirty = false;
@@ -475,11 +480,99 @@ setInterval(async () => {
   await syncToCompanion(false);
 }, 5000);
 
+async function fetchLocalCompanionOsSample() {
+  if (!state.settings.cloudSyncEnabled || !state.settings.cloudShareOsTelemetry) {
+    state.lastOsStatus = "disabled";
+    state.lastOsError = "";
+    state.lastOsSample = null;
+    return null;
+  }
+  if (!state.settings.companionSyncEnabled || !state.settings.companionToken) {
+    state.lastOsStatus = "no_token";
+    state.lastOsError = "Companion Auth Token required for OS telemetry.";
+    state.lastOsSample = null;
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  try {
+    const res = await fetch(`${state.settings.companionUrl}/api/system/sample`, {
+      method: "GET",
+      headers: { "X-BI-Token": state.settings.companionToken },
+      signal: controller.signal
+    });
+    if (res.status === 401 || res.status === 403) {
+      state.lastOsStatus = "auth_failed";
+      state.lastOsError = "Companion rejected token (401/403). Check Companion Auth Token.";
+      state.lastOsSample = null;
+      return null;
+    }
+    if (!res.ok) {
+      state.lastOsStatus = "error";
+      state.lastOsError = `Companion returned HTTP ${res.status}.`;
+      state.lastOsSample = null;
+      return null;
+    }
+    const data = await res.json();
+    const nic = data.system_nic || {};
+    const safeSample = {
+      timestamp: data.timestamp || Date.now() / 1000,
+      paused: Boolean(data.paused),
+      backend: String(data.backend || "psutil"),
+      per_app_bytes_available: Boolean(data.per_app_bytes_available),
+      system_nic: {
+        download_kbps: Number(nic.download_kbps || 0),
+        upload_kbps: Number(nic.upload_kbps || 0),
+        total_rate_kbps: Number(nic.total_rate_kbps || 0),
+        session_recv_bytes: Number(nic.session_recv_bytes || 0),
+        session_sent_bytes: Number(nic.session_sent_bytes || 0),
+        session_total_bytes: Number(nic.session_total_bytes || 0),
+        session_recv_mb: Number(nic.session_recv_mb || 0),
+        session_sent_mb: Number(nic.session_sent_mb || 0),
+        session_total_mb: Number(nic.session_total_mb || 0),
+        background_traffic: "Unavailable",
+        data_classification: String(nic.data_classification || "Measured")
+      },
+      applications: Array.isArray(data.applications)
+        ? data.applications.slice(0, 20).map((a) => ({
+            app_name: String(a.app_name || "unknown"),
+            download_mb: Number(a.download_mb || 0),
+            upload_mb: Number(a.upload_mb || 0),
+            total_bytes: Number(a.total_bytes || 0),
+            rate_kbps: Number(a.rate_kbps || 0),
+            internet_mb: Number(a.internet_mb || 0),
+            local_mb: Number(a.local_mb || 0),
+            process_count: Number(a.process_count || 1)
+          }))
+        : [],
+      processes: Array.isArray(data.processes)
+        ? data.processes.slice(0, 20).map((p) => ({
+            name: String(p.name || "unknown"),
+            connections: Number(p.connections || 0)
+          }))
+        : []
+    };
+    state.lastOsStatus = "connected";
+    state.lastOsTime = Date.now();
+    state.lastOsError = "";
+    state.lastOsSample = safeSample;
+    return safeSample;
+  } catch {
+    state.lastOsStatus = "offline";
+    state.lastOsError = "Local Companion offline on 127.0.0.1:8765.";
+    state.lastOsSample = null;
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === "GET_STATE") {
       sendResponse({ ok: true, state });
     } else if (msg.type === "GET_CLOUD_SNAPSHOT") {
+      const osSample = await fetchLocalCompanionOsSample();
       sendResponse({
         ok: true,
         enabled: Boolean(state.settings.cloudSyncEnabled),
@@ -495,7 +588,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             .slice(0, 30)
             .map(([domain, info]) => ({ domain, ...info })),
           alerts: state.alerts.slice(0, 20),
-          trusted_domains: state.trustedDomains
+          trusted_domains: state.trustedDomains,
+          os_telemetry_enabled: Boolean(state.settings.cloudShareOsTelemetry),
+          os_telemetry_status: state.lastOsStatus,
+          os_telemetry_error: state.lastOsError,
+          os_telemetry_time: state.lastOsTime,
+          os_telemetry: osSample
         }
       });
     } else if (msg.type === "CLOUD_SYNC_STATUS") {

@@ -62,7 +62,7 @@ export default function(component) {
             return;
         }
         sendAck("synced", "");
-        setTriggerValue("snapshot", event.data.payload);
+        setTriggerValue("snapshot", { token: event.data.token, payload: event.data.payload });
     };
 
     window.addEventListener("message", onMessage);
@@ -71,9 +71,34 @@ export default function(component) {
 }
 """
 
+_COPY_BTN_JS = """
+export default function(component) {
+    const { data, parentElement } = component;
+    const tok = (data && data.token) ? data.token : "";
+    const label = (data && data.label) ? data.label : "Copy Token";
+    parentElement.innerHTML = `<button type="button" style="width:100%;padding:0.42rem 0.75rem;border-radius:0.5rem;border:1px solid rgba(250,250,250,0.2);background:#1e293b;color:#f8fafc;cursor:pointer;font-size:0.875rem;">${label}</button>`;
+    const btn = parentElement.querySelector("button");
+    btn.onclick = async () => {
+        if (!tok) return;
+        try {
+            await navigator.clipboard.writeText(tok);
+            btn.textContent = "Copied!";
+            setTimeout(() => { btn.textContent = label; }, 1500);
+        } catch {
+            btn.textContent = "Copy failed";
+        }
+    };
+}
+"""
+
 _cloud_bridge_component = st.components.v2.component(
     "bi_cloud_extension_bridge",
     js=_CLOUD_BRIDGE_JS,
+)
+
+_copy_token_component = st.components.v2.component(
+    "bi_copy_token_btn",
+    js=_COPY_BTN_JS,
 )
 
 
@@ -87,7 +112,7 @@ st.title("Bandwidth Inspector", icon=":material/speed:", anchor=False)
 st.caption("Know What's Eating Your Internet. • Privacy-first browser & local network intelligence")
 
 source_options = ["Extension Snapshot", "Interactive Demo (Simulated)"]
-if not st.session_state.is_public_mode:
+if not st.session_state.is_public_mode or st.session_state.get("cloud_os_connected"):
     source_options.append("Local Companion (OS)")
 
 # Controls bar
@@ -271,6 +296,83 @@ def render_live_telemetry(selected_source: str) -> None:
     classification_label = "Estimated (Browser MV3)"
     is_active = st.session_state.monitoring_state == "active"
 
+    # Always run Cloud Browser Bridge in Public Cloud Mode so both Extension Snapshot
+    # and Cloud-bridged Local Companion (OS) receive 5s updates & server-side token validation.
+    if st.session_state.is_public_mode:
+        now_ts = time.time()
+        tok = st.session_state.get("cloud_pair_token")
+        exp = st.session_state.get("cloud_pair_expires_at", 0.0)
+        if tok and now_ts > exp:
+            st.session_state.cloud_pair_token = None
+            st.session_state.cloud_pair_expires_at = 0.0
+            st.session_state.cloud_token_validated = "Expired"
+            st.session_state.cloud_os_connected = False
+            st.session_state.cloud_os_sample = None
+            st.session_state.cloud_os_status = "disabled"
+            st.session_state.cloud_os_error = ""
+            tok = None
+
+        bridge_res = _cloud_bridge_component(
+            data={"token": tok or "", "expires_at": exp},
+            on_hello_change=lambda: None,
+            on_diag_change=lambda: None,
+            on_snapshot_change=lambda: None,
+            key="bi_cloud_bridge",
+        )
+        if getattr(bridge_res, "hello", None):
+            st.session_state.cloud_ext_detected = True
+
+        diag = getattr(bridge_res, "diag", None)
+        if isinstance(diag, dict):
+            st.session_state.cloud_ext_detected = True
+            d_stat = diag.get("status")
+            if d_stat == "token_mismatch":
+                st.session_state.cloud_token_validated = "Mismatch"
+            elif d_stat == "expired":
+                st.session_state.cloud_token_validated = "Expired"
+            elif d_stat == "no_token":
+                st.session_state.cloud_token_validated = "No Token"
+
+        raw_incoming = getattr(bridge_res, "snapshot", None)
+        if isinstance(raw_incoming, dict) and "payload" in raw_incoming:
+            recv_tok = raw_incoming.get("token")
+            incoming = raw_incoming.get("payload")
+            token_ok = bool(tok and now_ts <= exp and recv_tok == tok)
+        else:
+            incoming = raw_incoming
+            token_ok = bool(tok and now_ts <= exp)
+
+        if token_ok and isinstance(incoming, dict) and "domains" in incoming:
+            st.session_state.cloud_ext_detected = True
+            st.session_state.cloud_token_validated = "Validated"
+            st.session_state.cloud_snapshot_received = True
+            if not st.session_state.get("manual_snapshot_active"):
+                st.session_state.ext_snapshot = incoming
+                st.session_state.cloud_pair_last_sync = now_ts
+
+            prev_os_connected = bool(st.session_state.get("cloud_os_connected"))
+            if incoming.get("os_telemetry_enabled"):
+                os_stat = str(incoming.get("os_telemetry_status") or "unknown")
+                os_err = str(incoming.get("os_telemetry_error") or "")
+                os_payload = incoming.get("os_telemetry")
+                st.session_state.cloud_os_status = os_stat
+                st.session_state.cloud_os_error = os_err
+                if isinstance(os_payload, dict) and "system_nic" in os_payload:
+                    st.session_state.cloud_os_sample = os_payload
+                    st.session_state.cloud_os_connected = True
+                    st.session_state.cloud_os_last_sync = now_ts
+                    if not prev_os_connected:
+                        st.rerun()
+                else:
+                    st.session_state.cloud_os_connected = False
+                    if os_stat in ("auth_failed", "offline", "no_token", "error"):
+                        st.session_state.cloud_os_sample = None
+            else:
+                st.session_state.cloud_os_status = "disabled"
+                st.session_state.cloud_os_error = ""
+                st.session_state.cloud_os_connected = False
+                st.session_state.cloud_os_sample = None
+
     if selected_source == "Extension Snapshot":
         classification_label = "Estimated (Browser MV3)"
         sync_status_msg = ""
@@ -278,44 +380,7 @@ def render_live_telemetry(selected_source: str) -> None:
         stale_warning = None
 
         if st.session_state.is_public_mode:
-            now_ts = time.time()
             tok = st.session_state.get("cloud_pair_token")
-            exp = st.session_state.get("cloud_pair_expires_at", 0.0)
-            if tok and now_ts > exp:
-                st.session_state.cloud_pair_token = None
-                st.session_state.cloud_pair_expires_at = 0.0
-                st.session_state.cloud_token_validated = "Expired"
-                tok = None
-
-            bridge_res = _cloud_bridge_component(
-                data={"token": tok or "", "expires_at": exp},
-                on_hello_change=lambda: None,
-                on_diag_change=lambda: None,
-                on_snapshot_change=lambda: None,
-                key="bi_cloud_bridge",
-            )
-            if getattr(bridge_res, "hello", None):
-                st.session_state.cloud_ext_detected = True
-
-            diag = getattr(bridge_res, "diag", None)
-            if isinstance(diag, dict):
-                st.session_state.cloud_ext_detected = True
-                d_stat = diag.get("status")
-                if d_stat == "token_mismatch":
-                    st.session_state.cloud_token_validated = "Mismatch"
-                elif d_stat == "expired":
-                    st.session_state.cloud_token_validated = "Expired"
-                elif d_stat == "no_token":
-                    st.session_state.cloud_token_validated = "No Token"
-
-            incoming = getattr(bridge_res, "snapshot", None)
-            if tok and isinstance(incoming, dict) and "domains" in incoming and not st.session_state.get("manual_snapshot_active"):
-                st.session_state.cloud_ext_detected = True
-                st.session_state.cloud_token_validated = "Validated"
-                st.session_state.cloud_snapshot_received = True
-                st.session_state.ext_snapshot = incoming
-                st.session_state.cloud_pair_last_sync = now_ts
-
             last_cloud_sync = st.session_state.get("cloud_pair_last_sync")
             if tok and last_cloud_sync:
                 sync_status_msg = "Cloud Browser Bridge Connected (Auto-syncing from your paired browser extension)"
@@ -373,6 +438,9 @@ def render_live_telemetry(selected_source: str) -> None:
                             st.session_state.cloud_pair_last_sync = None
                             st.session_state.cloud_token_validated = "Pending"
                             st.session_state.cloud_snapshot_received = False
+                            st.session_state.show_cloud_token = False
+                            st.session_state.cloud_os_connected = False
+                            st.session_state.cloud_os_sample = None
                             st.rerun()
                     else:
                         if st.button("Regenerate Token", icon=":material/refresh:", width="stretch"):
@@ -381,6 +449,9 @@ def render_live_telemetry(selected_source: str) -> None:
                             st.session_state.cloud_pair_last_sync = None
                             st.session_state.cloud_token_validated = "Pending"
                             st.session_state.cloud_snapshot_received = False
+                            st.session_state.show_cloud_token = False
+                            st.session_state.cloud_os_connected = False
+                            st.session_state.cloud_os_sample = None
                             st.rerun()
                 with c_p2:
                     if tok:
@@ -390,6 +461,12 @@ def render_live_telemetry(selected_source: str) -> None:
                             st.session_state.cloud_pair_last_sync = None
                             st.session_state.cloud_token_validated = "No Token"
                             st.session_state.cloud_snapshot_received = False
+                            st.session_state.show_cloud_token = False
+                            st.session_state.cloud_os_connected = False
+                            st.session_state.cloud_os_sample = None
+                            st.session_state.cloud_os_last_sync = None
+                            st.session_state.cloud_os_status = "disabled"
+                            st.session_state.cloud_os_error = ""
                             st.rerun()
                 with c_p3:
                     if tok:
@@ -410,15 +487,43 @@ def render_live_telemetry(selected_source: str) -> None:
                 d_c3.caption(f"**Snapshot Received:** `{snap_rec}`")
                 d_c4.caption(f"**Last Successful Sync:** `{last_ok}`")
 
+                os_stat = st.session_state.get("cloud_os_status", "disabled")
+                os_last = st.session_state.get("cloud_os_last_sync")
+                os_err = st.session_state.get("cloud_os_error", "")
+                if os_stat == "connected" and os_last:
+                    os_last_str = dt.datetime.fromtimestamp(os_last).strftime("%H:%M:%S")
+                    st.caption(f"**Local Companion (OS via Bridge):** `Connected` (Last Sync: `{os_last_str}`) — `Local Companion (OS)` mode unlocked above.")
+                elif os_stat in ("auth_failed", "offline", "no_token", "error") and os_err:
+                    st.caption(f"**Local Companion (OS via Bridge):** `{os_stat}` — {os_err}")
+                else:
+                    st.caption("**Local Companion (OS via Bridge):** `Disabled` (enable *Include Local Companion OS Telemetry* in Extension Settings with explicit consent).")
+
                 if tok:
-                    st.caption("Copy this session-only pairing token (using the copy icon on the right) and paste it into your extension's **Cloud Browser Sync** settings:")
-                    st.code(tok, language="text")
+                    show_tok = bool(st.session_state.get("show_cloud_token", False))
+                    st.caption("Session pairing token (hidden by default; copy or reveal below and paste into your extension's **Cloud Browser Sync** settings):")
+                    t_c1, t_c2, t_c3 = st.columns([2.4, 0.8, 0.8], vertical_alignment="center")
+                    with t_c1:
+                        st.code(tok if show_tok else ("•" * len(tok)), language="text")
+                    with t_c2:
+                        if st.button("Hide Token" if show_tok else "Show Token", key="toggle_show_cloud_tok", width="stretch"):
+                            st.session_state.show_cloud_token = not show_tok
+                            st.rerun()
+                    with t_c3:
+                        _copy_token_component(data={"token": tok, "label": "Copy Token"}, key="copy_cloud_tok_btn")
             else:
                 tok = load_companion_token()
                 if tok:
                     with st.popover("Extension Pairing Token", icon=":material/key:"):
+                        show_comp_tok = bool(st.session_state.get("show_companion_token", False))
                         st.caption("Paste this token into your browser extension's Settings -> Companion Auth Token to enable authenticated 5s sync:")
-                        st.code(tok, language="text")
+                        st.code(tok if show_comp_tok else ("•" * len(tok)), language="text")
+                        tc1, tc2 = st.columns(2)
+                        with tc1:
+                            if st.button("Hide Token" if show_comp_tok else "Show Token", key="toggle_show_comp_tok", width="stretch"):
+                                st.session_state.show_companion_token = not show_comp_tok
+                                st.rerun()
+                        with tc2:
+                            _copy_token_component(data={"token": tok, "label": "Copy Token"}, key="copy_comp_tok_btn")
             if stale_warning:
                 st.warning(stale_warning)
 
@@ -463,6 +568,7 @@ def render_live_telemetry(selected_source: str) -> None:
                 "browse any website, or switch to **Interactive Demo (Simulated)**.",
                 title="Waiting for Browser Telemetry",
             )
+            st.page_link("app_pages/downloads_setup.py", label="Download Browser Extensions & Local Companion", icon=":material/download:")
 
     elif selected_source == "Interactive Demo (Simulated)":
         classification_label = "Simulated"
@@ -475,16 +581,27 @@ def render_live_telemetry(selected_source: str) -> None:
             st.session_state.last_sync_key = None
         records = build_demo_items(st.session_state.demo_tick)
 
-    else:  # Local Companion (OS) - local host only
+    else:  # Local Companion (OS) - local host OR cloud-bridged authenticated companion
         classification_label = "Measured (OS NIC Totals) | Active Sockets (Per-Process Bytes Unavailable)"
-        os_sample = st.session_state.get("os_sample")
-        if is_active:
-            try:
-                resp = httpx.get(f"{COMPANION_URL}/api/system/sample", headers=_companion_headers(), timeout=1.2)
-                os_sample = resp.json()
-                st.session_state.os_sample = os_sample
-            except Exception:
-                os_sample = None
+        if st.session_state.is_public_mode:
+            os_sample = st.session_state.get("cloud_os_sample")
+            st.session_state.os_sample = os_sample
+            st.info(
+                "**No Double Counting:** Browser traffic is already included inside **Measured Windows NIC** totals. "
+                "Browser extension bytes and OS NIC bytes are never added together.",
+                title="Cloud OS Bridge Active (No Double Counting)",
+            )
+            if not st.session_state.get("cloud_os_connected") and st.session_state.get("cloud_os_error"):
+                st.warning(f"Local Companion Bridge: {st.session_state.get('cloud_os_error')}")
+        else:
+            os_sample = st.session_state.get("os_sample")
+            if is_active:
+                try:
+                    resp = httpx.get(f"{COMPANION_URL}/api/system/sample", headers=_companion_headers(), timeout=1.2)
+                    os_sample = resp.json()
+                    st.session_state.os_sample = os_sample
+                except Exception:
+                    os_sample = None
 
         if os_sample and "system_nic" in os_sample:
             nic = os_sample["system_nic"]
@@ -492,56 +609,58 @@ def render_live_telemetry(selected_source: str) -> None:
             per_app_ok = bool(os_sample.get("per_app_bytes_available"))
             apps = os_sample.get("applications", [])
             sync_time = dt.datetime.fromtimestamp(os_sample.get("timestamp", dt.datetime.now().timestamp())).strftime("%Y-%m-%d %H:%M:%S")
+            bridge_note = " via Extension Bridge" if st.session_state.is_public_mode else ""
             st.success(
-                f"Connected ({os_sample.get('backend')}) • Last Sync: `{sync_time}` — "
+                f"Connected ({os_sample.get('backend')}{bridge_note}) • Last Sync: `{sync_time}` — "
                 f"Download: **{nic.get('download_kbps', 0)} KB/s** ({nic.get('session_recv_mb', 0):.2f} MB) | "
                 f"Upload: **{nic.get('upload_kbps', 0)} KB/s** ({nic.get('session_sent_mb', 0):.2f} MB) [Measured]",
                 title="Measured OS NIC Activity (Auto-Refreshing Every 5s)",
             )
 
-            # Optional Admin ETW Per-Application control with explicit consent
-            with st.container(border=True):
-                etw_c1, etw_c2 = st.columns([3, 1], vertical_alignment="center")
-                with etw_c1:
-                    if per_app_ok:
-                        st.markdown("**Windows ETW Per-Application Monitoring:** `Active (Measured)`")
-                    elif caps.get("is_admin"):
-                        st.markdown("**Windows ETW Per-Application Monitoring:** `Ready (Administrator privileges detected)`")
-                    else:
-                        st.markdown(
-                            "**Windows ETW Per-Application Monitoring:** `Unavailable (Unverified in Standard-User Mode)` — "
-                            "Per-application ETW monitoring is an optional advanced feature requiring the installed Windows Service "
-                            "(`BandwidthInspectorService`) with Administrator privileges. System-wide NIC monitoring and browser extension "
-                            "synchronization remain active without administrator privileges."
-                        )
-                with etw_c2:
-                    if caps.get("is_admin") and not per_app_ok:
-                        etw_consent = st.checkbox("Consent to ETW capture", key="etw_admin_consent")
-                        if st.button("Enable ETW Per-App", type="primary", disabled=not etw_consent, width="stretch"):
-                            httpx.post(
-                                f"{COMPANION_URL}/api/system/etw",
-                                json={"enable": True, "user_consent": True},
-                                headers=_companion_headers(),
-                                timeout=2.0,
+            # Optional Admin ETW Per-Application control with explicit consent (local host only)
+            if not st.session_state.is_public_mode:
+                with st.container(border=True):
+                    etw_c1, etw_c2 = st.columns([3, 1], vertical_alignment="center")
+                    with etw_c1:
+                        if per_app_ok:
+                            st.markdown("**Windows ETW Per-Application Monitoring:** `Active (Measured)`")
+                        elif caps.get("is_admin"):
+                            st.markdown("**Windows ETW Per-Application Monitoring:** `Ready (Administrator privileges detected)`")
+                        else:
+                            st.markdown(
+                                "**Windows ETW Per-Application Monitoring:** `Unavailable (Unverified in Standard-User Mode)` — "
+                                "Per-application ETW monitoring is an optional advanced feature requiring the installed Windows Service "
+                                "(`BandwidthInspectorService`) with Administrator privileges. System-wide NIC monitoring and browser extension "
+                                "synchronization remain active without administrator privileges."
                             )
-                            st.rerun()
-                    elif per_app_ok:
-                        if st.button("Stop ETW Capture", width="stretch"):
-                            httpx.post(
-                                f"{COMPANION_URL}/api/system/etw",
-                                json={"enable": False, "user_consent": True},
-                                headers=_companion_headers(),
-                                timeout=2.0,
-                            )
-                            st.rerun()
-                        if st.button("Revoke ETW Consent", width="stretch"):
-                            httpx.post(
-                                f"{COMPANION_URL}/api/system/etw",
-                                json={"enable": False, "revoke_consent": True},
-                                headers=_companion_headers(),
-                                timeout=2.0,
-                            )
-                            st.rerun()
+                    with etw_c2:
+                        if caps.get("is_admin") and not per_app_ok:
+                            etw_consent = st.checkbox("Consent to ETW capture", key="etw_admin_consent")
+                            if st.button("Enable ETW Per-App", type="primary", disabled=not etw_consent, width="stretch"):
+                                httpx.post(
+                                    f"{COMPANION_URL}/api/system/etw",
+                                    json={"enable": True, "user_consent": True},
+                                    headers=_companion_headers(),
+                                    timeout=2.0,
+                                )
+                                st.rerun()
+                        elif per_app_ok:
+                            if st.button("Stop ETW Capture", width="stretch"):
+                                httpx.post(
+                                    f"{COMPANION_URL}/api/system/etw",
+                                    json={"enable": False, "user_consent": True},
+                                    headers=_companion_headers(),
+                                    timeout=2.0,
+                                )
+                                st.rerun()
+                            if st.button("Revoke ETW Consent", width="stretch"):
+                                httpx.post(
+                                    f"{COMPANION_URL}/api/system/etw",
+                                    json={"enable": False, "revoke_consent": True},
+                                    headers=_companion_headers(),
+                                    timeout=2.0,
+                                )
+                                st.rerun()
 
             if per_app_ok and apps:
                 classification_label = "Measured (Windows ETW Per-Application)"
@@ -759,8 +878,13 @@ def render_live_telemetry(selected_source: str) -> None:
                 if os_procs:
                     st.markdown("**Active Windows Processes & Sockets** *(Per-process NIC bytes are Unavailable without Admin ETW/Npcap)*")
                     proc_df = pd.DataFrame(os_procs)
+                    proc_cols = [
+                        c
+                        for c in ("pid", "name", "connections", "established", "per_process_bandwidth", "protected_system_process")
+                        if c in proc_df.columns
+                    ]
                     st.dataframe(
-                        proc_df[["pid", "name", "connections", "established", "per_process_bandwidth", "protected_system_process"]],
+                        proc_df[proc_cols],
                         hide_index=True,
                         width="stretch",
                         alt="Active Windows processes with inet sockets and per-process bandwidth availability",
