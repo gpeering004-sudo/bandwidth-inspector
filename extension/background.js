@@ -34,7 +34,10 @@ let state = {
   activeTabId: null,
   lastSyncStatus: "never",
   lastSyncTime: null,
-  lastSyncError: ""
+  lastSyncError: "",
+  lastCloudSyncStatus: "never",
+  lastCloudSyncTime: null,
+  lastCloudSyncError: ""
 };
 
 let dirty = false;
@@ -495,6 +498,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           trusted_domains: state.trustedDomains
         }
       });
+    } else if (msg.type === "CLOUD_SYNC_STATUS") {
+      state.lastCloudSyncStatus = msg.status || "unknown";
+      state.lastCloudSyncError = msg.error || "";
+      if (msg.status === "synced") {
+        state.lastCloudSyncTime = msg.timestamp || Date.now();
+      }
+      dirty = true;
+      await saveState();
+      sendResponse({ ok: true });
     } else if (msg.type === "SET_MONITORING") {
       state.settings.monitoringState = msg.value; // "active" | "paused"
       dirty = true;

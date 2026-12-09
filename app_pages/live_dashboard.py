@@ -25,14 +25,48 @@ export default function(component) {
     const { data, setTriggerValue } = component;
     const expectedToken = data && data.token ? data.token : "";
     const expiresAt = data && data.expires_at ? data.expires_at : 0;
+    let helloReported = false;
+
+    const reportHello = () => {
+        if (!helloReported) {
+            helloReported = true;
+            setTriggerValue("hello", Date.now());
+        }
+    };
+
+    const sendAck = (status, error = "") => {
+        window.postMessage({ type: "BI_CLOUD_ACK", status, error }, window.location.origin);
+    };
 
     const onMessage = (event) => {
-        if (event.source !== window || !event.data || event.data.type !== "BI_CLOUD_SNAPSHOT") return;
-        if (!expectedToken || (Date.now() / 1000) > expiresAt) return;
-        if (event.data.token !== expectedToken) return;
+        if (event.source !== window || event.origin !== window.location.origin || !event.data) return;
+        if (event.data.type === "BI_EXTENSION_HELLO") {
+            reportHello();
+            return;
+        }
+        if (event.data.type !== "BI_CLOUD_SNAPSHOT") return;
+        reportHello();
+        if (!expectedToken) {
+            sendAck("no_token", "No active pairing token in dashboard. Click Generate Token.");
+            setTriggerValue("diag", { status: "no_token", ts: Date.now() });
+            return;
+        }
+        if ((Date.now() / 1000) > expiresAt) {
+            sendAck("expired", "Pairing token expired. Click Regenerate Token.");
+            setTriggerValue("diag", { status: "expired", ts: Date.now() });
+            return;
+        }
+        if (event.data.token !== expectedToken) {
+            sendAck("token_mismatch", "Token mismatch. Copy the current token from the dashboard.");
+            setTriggerValue("diag", { status: "token_mismatch", ts: Date.now() });
+            return;
+        }
+        sendAck("synced", "");
         setTriggerValue("snapshot", event.data.payload);
     };
+
     window.addEventListener("message", onMessage);
+    window.postMessage({ type: "BI_BRIDGE_READY" }, window.location.origin);
     return () => window.removeEventListener("message", onMessage);
 }
 """
@@ -250,18 +284,37 @@ def render_live_telemetry(selected_source: str) -> None:
             if tok and now_ts > exp:
                 st.session_state.cloud_pair_token = None
                 st.session_state.cloud_pair_expires_at = 0.0
+                st.session_state.cloud_token_validated = "Expired"
                 tok = None
 
-            if tok:
-                bridge_res = _cloud_bridge_component(
-                    data={"token": tok, "expires_at": exp},
-                    on_snapshot_change=lambda: None,
-                    key="bi_cloud_bridge",
-                )
-                incoming = getattr(bridge_res, "snapshot", None)
-                if isinstance(incoming, dict) and "domains" in incoming and not st.session_state.get("manual_snapshot_active"):
-                    st.session_state.ext_snapshot = incoming
-                    st.session_state.cloud_pair_last_sync = now_ts
+            bridge_res = _cloud_bridge_component(
+                data={"token": tok or "", "expires_at": exp},
+                on_hello_change=lambda: None,
+                on_diag_change=lambda: None,
+                on_snapshot_change=lambda: None,
+                key="bi_cloud_bridge",
+            )
+            if getattr(bridge_res, "hello", None):
+                st.session_state.cloud_ext_detected = True
+
+            diag = getattr(bridge_res, "diag", None)
+            if isinstance(diag, dict):
+                st.session_state.cloud_ext_detected = True
+                d_stat = diag.get("status")
+                if d_stat == "token_mismatch":
+                    st.session_state.cloud_token_validated = "Mismatch"
+                elif d_stat == "expired":
+                    st.session_state.cloud_token_validated = "Expired"
+                elif d_stat == "no_token":
+                    st.session_state.cloud_token_validated = "No Token"
+
+            incoming = getattr(bridge_res, "snapshot", None)
+            if tok and isinstance(incoming, dict) and "domains" in incoming and not st.session_state.get("manual_snapshot_active"):
+                st.session_state.cloud_ext_detected = True
+                st.session_state.cloud_token_validated = "Validated"
+                st.session_state.cloud_snapshot_received = True
+                st.session_state.ext_snapshot = incoming
+                st.session_state.cloud_pair_last_sync = now_ts
 
             last_cloud_sync = st.session_state.get("cloud_pair_last_sync")
             if tok and last_cloud_sync:
@@ -318,12 +371,16 @@ def render_live_telemetry(selected_source: str) -> None:
                             st.session_state.cloud_pair_token = secrets.token_urlsafe(24)
                             st.session_state.cloud_pair_expires_at = time.time() + CLOUD_PAIR_TTL_SEC
                             st.session_state.cloud_pair_last_sync = None
+                            st.session_state.cloud_token_validated = "Pending"
+                            st.session_state.cloud_snapshot_received = False
                             st.rerun()
                     else:
                         if st.button("Regenerate Token", icon=":material/refresh:", width="stretch"):
                             st.session_state.cloud_pair_token = secrets.token_urlsafe(24)
                             st.session_state.cloud_pair_expires_at = time.time() + CLOUD_PAIR_TTL_SEC
                             st.session_state.cloud_pair_last_sync = None
+                            st.session_state.cloud_token_validated = "Pending"
+                            st.session_state.cloud_snapshot_received = False
                             st.rerun()
                 with c_p2:
                     if tok:
@@ -331,11 +388,28 @@ def render_live_telemetry(selected_source: str) -> None:
                             st.session_state.cloud_pair_token = None
                             st.session_state.cloud_pair_expires_at = 0.0
                             st.session_state.cloud_pair_last_sync = None
+                            st.session_state.cloud_token_validated = "No Token"
+                            st.session_state.cloud_snapshot_received = False
                             st.rerun()
                 with c_p3:
                     if tok:
                         exp_str = dt.datetime.fromtimestamp(st.session_state.cloud_pair_expires_at).strftime("%H:%M:%S")
                         st.caption(f"Token expires at `{exp_str}` (60m TTL)")
+
+                d_c1, d_c2, d_c3, d_c4 = st.columns(4)
+                ext_det = "Yes" if st.session_state.get("cloud_ext_detected") else "Waiting..."
+                tok_val = st.session_state.get("cloud_token_validated") or ("Pending" if tok else "No Token")
+                snap_rec = "Yes" if st.session_state.get("cloud_snapshot_received") else "No"
+                last_ok = (
+                    dt.datetime.fromtimestamp(st.session_state.cloud_pair_last_sync).strftime("%H:%M:%S")
+                    if st.session_state.get("cloud_pair_last_sync")
+                    else "Never"
+                )
+                d_c1.caption(f"**Extension Detected:** `{ext_det}`")
+                d_c2.caption(f"**Token Validated:** `{tok_val}`")
+                d_c3.caption(f"**Snapshot Received:** `{snap_rec}`")
+                d_c4.caption(f"**Last Successful Sync:** `{last_ok}`")
+
                 if tok:
                     st.caption("Copy this session-only pairing token (using the copy icon on the right) and paste it into your extension's **Cloud Browser Sync** settings:")
                     st.code(tok, language="text")

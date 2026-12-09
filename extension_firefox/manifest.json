@@ -39,7 +39,8 @@
   ],
   "content_scripts": [
     {
-      "matches": ["https://*.streamlit.app/*"],
+      "matches": ["https://bandwidth-inspector-agent.streamlit.app/*"],
+      "all_frames": true,
       "js": ["cloud_bridge.js"],
       "run_at": "document_idle"
     }

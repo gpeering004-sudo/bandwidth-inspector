@@ -206,6 +206,26 @@ function render(s) {
       syncEl.style.color = "#94a3b8";
     }
   }
+
+  const cloudEl = document.getElementById("cloudSyncStatus");
+  if (cloudEl) {
+    if (!s.settings.cloudSyncEnabled) {
+      cloudEl.textContent = "Cloud Sync: Disabled";
+      cloudEl.style.color = "#94a3b8";
+    } else if (!s.settings.cloudPairToken) {
+      cloudEl.textContent = "Cloud Sync: Enabled — paste your Streamlit Cloud pairing token above.";
+      cloudEl.style.color = "#fbbf24";
+    } else if (s.lastCloudSyncStatus === "synced" && s.lastCloudSyncTime) {
+      cloudEl.textContent = `Cloud Sync: Connected (Last sync ${new Date(s.lastCloudSyncTime).toLocaleTimeString()})`;
+      cloudEl.style.color = "#34d399";
+    } else if (s.lastCloudSyncError) {
+      cloudEl.textContent = `Cloud Sync: ${s.lastCloudSyncError}`;
+      cloudEl.style.color = "#fb7185";
+    } else {
+      cloudEl.textContent = "Cloud Sync: Waiting for open Streamlit Cloud tab...";
+      cloudEl.style.color = "#94a3b8";
+    }
+  }
 }
 
 document.getElementById("toggleBtn").addEventListener("click", async () => {
