@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import random
+import secrets
+import time
 from typing import Any
 
 import httpx
@@ -16,6 +18,29 @@ from agent.tools import generate_usage_report
 from companion.security import load_companion_token
 
 COMPANION_URL = "http://127.0.0.1:8765"
+CLOUD_PAIR_TTL_SEC = 3600
+
+_CLOUD_BRIDGE_JS = """
+export default function(component) {
+    const { data, setTriggerValue } = component;
+    const expectedToken = data && data.token ? data.token : "";
+    const expiresAt = data && data.expires_at ? data.expires_at : 0;
+
+    const onMessage = (event) => {
+        if (event.source !== window || !event.data || event.data.type !== "BI_CLOUD_SNAPSHOT") return;
+        if (!expectedToken || (Date.now() / 1000) > expiresAt) return;
+        if (event.data.token !== expectedToken) return;
+        setTriggerValue("snapshot", event.data.payload);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+}
+"""
+
+_cloud_bridge_component = st.components.v2.component(
+    "bi_cloud_extension_bridge",
+    js=_CLOUD_BRIDGE_JS,
+)
 
 
 def _companion_headers() -> dict[str, str]:
@@ -219,7 +244,33 @@ def render_live_telemetry(selected_source: str) -> None:
         stale_warning = None
 
         if st.session_state.is_public_mode:
-            sync_status_msg = "Public Cloud Mode — Automatic local companion sync is unavailable. Paste a snapshot below or use the extension's Standalone Dashboard."
+            now_ts = time.time()
+            tok = st.session_state.get("cloud_pair_token")
+            exp = st.session_state.get("cloud_pair_expires_at", 0.0)
+            if tok and now_ts > exp:
+                st.session_state.cloud_pair_token = None
+                st.session_state.cloud_pair_expires_at = 0.0
+                tok = None
+
+            if tok:
+                bridge_res = _cloud_bridge_component(
+                    data={"token": tok, "expires_at": exp},
+                    on_snapshot_change=lambda: None,
+                    key="bi_cloud_bridge",
+                )
+                incoming = getattr(bridge_res, "snapshot", None)
+                if isinstance(incoming, dict) and "domains" in incoming and not st.session_state.get("manual_snapshot_active"):
+                    st.session_state.ext_snapshot = incoming
+                    st.session_state.cloud_pair_last_sync = now_ts
+
+            last_cloud_sync = st.session_state.get("cloud_pair_last_sync")
+            if tok and last_cloud_sync:
+                sync_status_msg = "Cloud Browser Bridge Connected (Auto-syncing from your paired browser extension)"
+                last_sync_str = dt.datetime.fromtimestamp(last_cloud_sync).strftime("%Y-%m-%d %H:%M:%S")
+            elif tok:
+                sync_status_msg = "Cloud Pairing Token Active — paste this token in your extension's Cloud Sync settings to start live sync."
+            else:
+                sync_status_msg = "Public Cloud Mode — generate a session pairing token below or paste a snapshot manually."
         elif st.session_state.get("manual_snapshot_active"):
             sync_status_msg = "Manual Snapshot Mode — displaying pasted browser snapshot (auto-sync paused until resumed)."
             snap_ts = (st.session_state.ext_snapshot or {}).get("timestamp", 0)
@@ -258,7 +309,37 @@ def render_live_telemetry(selected_source: str) -> None:
                         st.session_state.manual_snapshot_active = False
                         st.session_state.last_sync_key = None
                         st.rerun()
-            if not st.session_state.is_public_mode:
+            if st.session_state.is_public_mode:
+                c_p1, c_p2, c_p3 = st.columns(3)
+                tok = st.session_state.get("cloud_pair_token")
+                with c_p1:
+                    if not tok:
+                        if st.button("Generate Token", type="primary", icon=":material/key:", width="stretch"):
+                            st.session_state.cloud_pair_token = secrets.token_urlsafe(24)
+                            st.session_state.cloud_pair_expires_at = time.time() + CLOUD_PAIR_TTL_SEC
+                            st.session_state.cloud_pair_last_sync = None
+                            st.rerun()
+                    else:
+                        if st.button("Regenerate Token", icon=":material/refresh:", width="stretch"):
+                            st.session_state.cloud_pair_token = secrets.token_urlsafe(24)
+                            st.session_state.cloud_pair_expires_at = time.time() + CLOUD_PAIR_TTL_SEC
+                            st.session_state.cloud_pair_last_sync = None
+                            st.rerun()
+                with c_p2:
+                    if tok:
+                        if st.button("Disconnect", icon=":material/link_off:", width="stretch"):
+                            st.session_state.cloud_pair_token = None
+                            st.session_state.cloud_pair_expires_at = 0.0
+                            st.session_state.cloud_pair_last_sync = None
+                            st.rerun()
+                with c_p3:
+                    if tok:
+                        exp_str = dt.datetime.fromtimestamp(st.session_state.cloud_pair_expires_at).strftime("%H:%M:%S")
+                        st.caption(f"Token expires at `{exp_str}` (60m TTL)")
+                if tok:
+                    st.caption("Copy this session-only pairing token (using the copy icon on the right) and paste it into your extension's **Cloud Browser Sync** settings:")
+                    st.code(tok, language="text")
+            else:
                 tok = load_companion_token()
                 if tok:
                     with st.popover("Extension Pairing Token", icon=":material/key:"):

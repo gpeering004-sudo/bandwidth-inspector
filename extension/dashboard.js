@@ -187,6 +187,8 @@ function render(s) {
     document.getElementById("notificationsEnabled").checked = Boolean(s.settings.notificationsEnabled);
     document.getElementById("companionSyncEnabled").checked = Boolean(s.settings.companionSyncEnabled);
     document.getElementById("companionToken").value = s.settings.companionToken || "";
+    document.getElementById("cloudSyncEnabled").checked = Boolean(s.settings.cloudSyncEnabled);
+    document.getElementById("cloudPairToken").value = s.settings.cloudPairToken || "";
   }
 
   const syncEl = document.getElementById("companionSyncStatus");
@@ -274,7 +276,9 @@ document.getElementById("settingsForm").addEventListener("submit", async (e) => 
       hotspotMode: document.getElementById("hotspotMode").checked,
       notificationsEnabled: document.getElementById("notificationsEnabled").checked,
       companionSyncEnabled: document.getElementById("companionSyncEnabled").checked,
-      companionToken: document.getElementById("companionToken").value.trim()
+      companionToken: document.getElementById("companionToken").value.trim(),
+      cloudSyncEnabled: document.getElementById("cloudSyncEnabled").checked,
+      cloudPairToken: document.getElementById("cloudPairToken").value.trim()
     }
   });
   if (res?.lastSyncStatus === "synced") {

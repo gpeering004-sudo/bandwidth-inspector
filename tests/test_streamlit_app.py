@@ -48,3 +48,31 @@ def test_requirements_linux_compatible() -> None:
     reqs = Path("requirements.txt").read_text(encoding="utf-8").lower()
     for win_pkg in ("pywin32", "pyinstaller", "pystray", "winsdk"):
         assert win_pkg not in reqs
+
+
+def test_cloud_pairing_controls_generate_regenerate_disconnect(monkeypatch) -> None:
+    monkeypatch.setenv("BI_PUBLIC_MODE", "true")
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    at.switch_page("app_pages/live_dashboard.py").run()
+    assert not at.exception
+
+    # Click Generate Token
+    gen_btn = next(b for b in at.button if b.label == "Generate Token")
+    gen_btn.click().run()
+    assert not at.exception
+    tok1 = at.session_state["cloud_pair_token"]
+    assert tok1 and len(tok1) >= 20
+
+    # Click Regenerate Token
+    regen_btn = next(b for b in at.button if b.label == "Regenerate Token")
+    regen_btn.click().run()
+    assert not at.exception
+    tok2 = at.session_state["cloud_pair_token"]
+    assert tok2 and tok2 != tok1
+
+    # Click Disconnect
+    disc_btn = next(b for b in at.button if b.label == "Disconnect")
+    disc_btn.click().run()
+    assert not at.exception
+    assert at.session_state["cloud_pair_token"] is None

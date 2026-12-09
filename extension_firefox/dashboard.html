@@ -153,6 +153,14 @@
             <input type="password" id="companionToken" placeholder="Paste token from Dashboard" style="flex:1; background:#090d16; border:1px solid #1f2937; color:#f1f5f9; padding:5px 8px; border-radius:6px;" />
           </label>
           <div id="companionSyncStatus" class="checkbox-row" style="font-size:12px; color:#94a3b8;">Companion Sync: Not synced yet</div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="cloudSyncEnabled" />
+            <span>Cloud Browser Sync (Streamlit Community Cloud)</span>
+          </label>
+          <label class="checkbox-row">
+            <span>Cloud Pairing Token</span>
+            <input type="password" id="cloudPairToken" placeholder="Paste session token from Streamlit Cloud" style="flex:1; background:#090d16; border:1px solid #1f2937; color:#f1f5f9; padding:5px 8px; border-radius:6px;" />
+          </label>
           <div class="settings-actions">
             <button type="submit" class="btn btn-primary">Save Settings</button>
             <button type="button" id="deleteHistoryBtn" class="btn btn-danger">Delete Local History</button>

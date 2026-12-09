@@ -36,5 +36,12 @@
   ],
   "host_permissions": [
     "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.streamlit.app/*"],
+      "js": ["cloud_bridge.js"],
+      "run_at": "document_idle"
+    }
   ]
 }

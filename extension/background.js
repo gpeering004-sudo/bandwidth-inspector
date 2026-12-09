@@ -14,6 +14,8 @@ const DEFAULT_SETTINGS = {
   companionSyncEnabled: true,
   companionUrl: "http://127.0.0.1:8765",
   companionToken: "",
+  cloudSyncEnabled: false,
+  cloudPairToken: "",
   publicDashboardUrl: "http://localhost:8501"
 };
 
@@ -473,8 +475,26 @@ setInterval(async () => {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === "GET_STATE") {
-      // Also run a lightweight rate evaluation on UI open
       sendResponse({ ok: true, state });
+    } else if (msg.type === "GET_CLOUD_SNAPSHOT") {
+      sendResponse({
+        ok: true,
+        enabled: Boolean(state.settings.cloudSyncEnabled),
+        token: state.settings.cloudPairToken || "",
+        snapshot: {
+          source: "chrome_mv3_extension",
+          data_classification: "Estimated",
+          timestamp: Date.now(),
+          total_bytes: state.totalBytes,
+          background_bytes: state.backgroundBytes,
+          domains: Object.entries(state.domains)
+            .sort((a, b) => b[1].bytes - a[1].bytes)
+            .slice(0, 30)
+            .map(([domain, info]) => ({ domain, ...info })),
+          alerts: state.alerts.slice(0, 20),
+          trusted_domains: state.trustedDomains
+        }
+      });
     } else if (msg.type === "SET_MONITORING") {
       state.settings.monitoringState = msg.value; // "active" | "paused"
       dirty = true;
